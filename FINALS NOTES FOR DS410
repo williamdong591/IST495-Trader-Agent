@@ -28,36 +28,46 @@ class OrdersMR(MRJob):
                 customer = "blank"
 
 # === CHANGE KEY/VALUE BELOW BASED ON QUESTION ===
-            //Group by InvoiceNo THEN (key = invoice)
-            //Group by StockCode THEN (key = stock)
-            //Group by Date THEN (key = date)
-            //Count order lines only (value = 1) thats it
-            //Sum quantity only (value = quantity)
+            //Current: group by customer id (Output would be customerID,Count and Total Quantity)
+            //IF [Group by InvoiceNo] THEN (key = invoice)
+            //IF [Group by StockCode] THEN (key = stock)
+            //IF [Group by Date]: THEN (key = date)
+            //IF [Count order lines only]: (value = 1) thats it (Output would be CustomerID and how many order lines does each customer have)
+            //IF [Group by date (day)]date_day = fields[3].strip().split(" ")[0] key = date_day value = (1, quantity)       EX: 2026-09-01
+            //IF [Sum quantity]: value = quantity            NOTE: the output would be(CustomerID and Total Quantity)
+            //IF [Distinct invoice count per customer]: yield customer, invoice (THERE WOULD BE A RETURN HERE) except:return 
+            //IF [Minimum / maximum]:key = customer value = (quantity, quantity) yield key, value
+            //IF [Filtering]:if quantity <= 500: return              key = customer value = (1, quantity) yield key, value
+            
             key = customer
             value = (1, quantity)
             yield key, value
         except:
             return
-    //IF COUNT ORDER LINES OR SUM QUANTITY
+    //IF [COUNT ORDER LINES] OR [SUM QUANTITY]
     //def combiner(self, key, values):
       //total = 0
       //for value in values:
         //total += value
       //yield key, total
-
+    //IF[[Minimum / maximum]]:def combiner(self, key, values):min_quantity = float('inf') max_quantity = float('-inf') for minimum, maximum in values: min_quantity = min(min_quantity, minimum) max_quantity = max(max_quantity, maximum) yield key, (min_quantity, max_quantity)
+    //IF [Distinct invoice count per customer]:No combiner needed
     def combiner(self, key, values):
+
         c = 0
         q = 0
         for count, qty in values:
             c += count
             q += qty
         yield key, (c, q)
-    //IF COUNT ORDER LINES OR SUM QUANTITY
+    //IF [COUNT ORDER LINES] OR [SUM QUANTITY]
     //def reducer(self, key, values):
       //total = 0
       //for value in values:
         //total += value
       //yield key, total
+    //IF[[Minimum / maximum]]:def reducer(self, key, values):min_quantity = float('inf') max_quantity = float('-inf') for minimum, maximum in values: min_quantity = min(min_quantity, minimum) max_quantity = max(max_quantity, maximum) yield key, (min_quantity, max_quantity)
+    //IF [Distinct invoice count per customer]:def reducer(self, key, values): unique_invoices = set(values)    yield key, len(unique_invoices)
 
     def reducer(self, key, values):
         c = 0
@@ -66,8 +76,12 @@ class OrdersMR(MRJob):
             c += count
             q += qty
 
-# === CHANGE FINAL OUTPUT / FILTER BELOW BASED ON QUESTION ===
-        # average quantity per order line (yield key, float(q) / c)
+# === CHANGE FINAL OUTPUT / FILTER BELOW BASED ON WHAT QUESTION ASK===
+        // IF [average quantity per order line]: (yield key, float(q) / c)
+        // IF [Filter to only groups with count >= 2, then output sum]: if c >= 2: yield key, q
+        // IF [Filter to only groups with sum >= 1000, then output average]:if q >= 1000: yield key, float(q) / c
+        // IF [Output only the total quantity]: yield key, q       (NOTE CHANGE q to c if count is wanted instead)
+        // IF [average]: yield key, float(q) / c
         yield key, (c, q)
 
 if __name__ == '__main__':
@@ -95,7 +109,7 @@ import org.apache.spark.rdd.RDD
 import org.apache.spark.sql.{Dataset, DataFrame, SparkSession, Row}
 import org.apache.spark.sql.functions._
 import org.apache.spark.sql.types._
-
+// IF ask for double then change second part of int to double
 object RDDFinal {
     type OutputType = RDD[(String, (Int, Int))]
 
@@ -134,10 +148,18 @@ def doFinal(input: RDD[String]): OutputType = {
 
             // === CHANGE ===
             //Currently: Count lines and sum quantity
+            //IF [Count lines only]: (key, 1)
+            //IF [Sum quantity only]: (key, qty)
+            //IF:[Group by StockCode]:val key = stock (key, (1, qty))
+            //IF:[Group by Invoice]:val key = invoice (key, (1, qty))
+            //IF:[Group by Day]:val dateDay = date.split(" ")(0)      val key = dateDay      (key, (1, qty))
             //IF:[Count lines only]: DONT CHANGE (val key = cid) instead change (key, (1, qty)) ==> (key, 1)
             //IF:[Sum quantity only]: DONT CHANGE (val key = cid) and (key, qty)
             //IF:[Average quantity]: KEEP THE SAME AS CURRENTLY
             //IF [Filter before grouping[NOTE: IN THIS EX THIS IS QUANITITY GREATER THAN 500]]: val filtered = mapped.filter { case (key, (count, qty)) => qty > 500} 
+            //IF [Group by composite]: val key = cid + "_" + stock
+            //IF [Minimum and maximum quantity]: (key, (qty, qty))
+
             val key = cid
             (key, (1, qty))
         }
@@ -145,10 +167,17 @@ def doFinal(input: RDD[String]): OutputType = {
         // Reduce by key
         //IF [Count lines only] or [Sum quantity only]: then do this: val reduced = mapped.reduceByKey(_ + _)
         //IF [Average quantity]:KEEP THE SAME AS CURRENTLY
+        //IF [Minimum and maximum quantity]: val reduced = mapped.reduceByKey {case ((min1, max1), (min2, max2)) =>(min1.min(min2), max1.max(max2))}
+        //IF [Filter before grouping]: val reduced = filtered.reduceByKey {case ((c1, q1), (c2, q2)) => (c1 + c2, q1 + q2)}
+        
         val reduced = mapped.reduceByKey {case ((c1, q1), (c2, q2)) => (c1 + c2, q1 + q2)}
 
         // === CHANGE FINAL OUTPUT / FILTER BELOW ===
-        // IF [Average quantity]: reduced.map { case (k, (c, q)) =>(k, q.toDouble / c)}
+        //IF [Average quantity(Double)]: reduced.map { case (k, (c, q)) =>(k, q.toDouble / c)}    NOTE: IF NO DOUBLE TAKE OFF DOUBLE
+        //IF [Filter count >= 2]: reduced.filter { case (_, (c, _)) => c >= 2 }
+        //IF [Filter sum >= 1000]: reduced.filter { case (_, (_, q)) => q >= 1000 }
+        //IF [Swap order to (sum, count)]: reduced.map { case (k, (c, q)) => (k, (q, c)) }
+        
         reduced
     }
 
@@ -206,8 +235,13 @@ object DFFinal {
         //IF[Sum only]: input.groupBy("CustomerID").agg(sum("Quantity").as("total_quantity"))
         //IF[Average Quantity]: input.groupBy("CustomerID").agg(avg("Quantity").as("average_quantity"))
         //IF[Minimum and maximum quantity]:input.groupBy("CustomerID").agg(min("Quantity").as("minimum"),max("Quantity").as("maximum"))
-        //IF[Filter before grouping]:input.filter(col("Quantity") > 500).groupBy("CustomerID").agg(sum("Quantity").as("total_quantity"))
-        //IF[number of distinct orders per customer]:def doFinal(input: DataFrame): DataFrame = {input.groupBy("CustomerID").agg(countDistinct("InvoiceNo").as("num_orders"),sum("Quantity").as("total_quantity"))}
+        //IF[Filter before grouping]:input.filter(col("Quantity") > 500).groupBy("CustomerID").agg(sum("Quantity").as("total_quantity"))      NOTE:Filter quantity of only greater than 500
+        //IF[Filter at least 2 orders]: input.groupBy("CustomerID").agg(count("InvoiceNo").as("num_orders"), sum("Quantity").as("total_qty")).filter(col("num_orders") >= 2)
+        //IF[number of distinct orders per customer]:input.groupBy("CustomerID").agg(countDistinct("InvoiceNo").as("num_orders"),sum("Quantity").as("total_quantity"))
+        //IF[Count distinct invoices per customer]: input.groupBy("CustomerID").agg(countDistinct("InvoiceNo").as("num_invoices"))
+        //IF[number of distinct orders per customer]:input.groupBy("CustomerID").agg( countDistinct("InvoiceNo").as("num_orders"))
+        //IF[grouping by day]:input.withColumn("DateDay",substring(col("InvoiceDate"), 1, 10)).groupBy("DateDay").agg(count("InvoiceNo").as("count"), sum("Quantity").as("total_quantity"))
+        
         input.groupBy("CustomerID").agg(count("InvoiceNo").as("num_orders"),
                 sum("Quantity").as("total_quantity"))
     }
@@ -248,6 +282,7 @@ object DFFinal {
 
     def expectedOutput(spark: SparkSession): DataFrame = {
         import spark.implicits._
+        // Adjust depending on question
         val expected = Seq(("1", 2L, 1100L),
         ("2", 1L, 500L),
         ("3", 2L, 1000L),
